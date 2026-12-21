@@ -1,4 +1,5 @@
 import { I18N } from './i18n.js';
+import { parseSonglengths } from './convert/sidvoices.js';
 
 const $ = (s) => document.querySelector(s);
 const tauri = window.__TAURI__;
@@ -11,8 +12,7 @@ function applyLang() {
   document.documentElement.lang = lang;
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
   $('#btnAB').title = t('abHint');
-  $('#optListen').title = t('listenHint');
-  $('#optThorough').title = t('thoroughHint');
+  updateSlState();
   if (state.src) showSrcMeta(); if (state.res) showResMeta(); if (state.lastNotes) showNotes(state.lastNotes);
   updateTarget();
 }
@@ -134,26 +134,48 @@ function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': 
 
 function showSrcMeta() {
   const i = state.src.info;
-  const fmt = i.kind === 'pt3' ? `PT3 v3.${i.version}${i.chips > 1 ? ' TurboSound' : ''}` : i.kind === 'sng' ? 'GoatTracker 2' : `${i.type} ${i.model}${i.ntsc ? ' NTSC' : ' PAL'}`;
+  const fmt = i.kind === 'pt3' ? `PT3 v3.${i.version}${i.chips > 1 ? ' TurboSound' : ''}`
+    : i.kind === 'mtc' ? `MTC (${i.chips} × AY, PT3 v3.${i.version})`
+    : i.kind === 'sng' ? (i.stereo ? 'GoatTracker 2 Stereo' : 'GoatTracker 2')
+    : i.kind === 'ay' ? `AY (ZXAYEMUL)${i.embeddedPT3 ? ' + PT3' : ''}`
+    : `${i.type} ${i.model}${i.ntsc ? ' NTSC' : ' PAL'}${i.sids > 1 ? ` · ${i.sids} SIDs` : ''}`;
   $('#srcFmt').textContent = i.kind;
   $('#srcMeta').innerHTML = tableHtml([
     [t('title'), i.title || state.src.name], [t('author'), i.author], [t('format'), fmt],
-    [t('length'), i.seconds ? fmtTime(i.seconds) : ''], [t('chips'), i.kind === 'pt3' ? i.chips : ''],
+    [t('length'), i.seconds ? fmtTime(i.seconds) + (i.loopSeconds ? ` (Loop ${fmtTime(i.loopSeconds)})` : '') : ''],
+    [t('chips'), i.chips > 1 ? i.chips : ''], [t('misc'), i.misc || i.released || ''],
   ]);
 }
 function showResMeta() {
   const r = state.res;
   $('#resFmt').textContent = r.kind;
-  $('#resMeta').innerHTML = tableHtml([[t('format'), r.kind === 'sng' ? 'GoatTracker 2 (GTS5)' : 'Pro Tracker 3.5'], [t('file'), r.name], [t('size'), `${r.bytes.length.toLocaleString()} Bytes`]])
-    + (r.a4 && Math.abs(r.a4 - 440) > 1 ? `<div class="tuning">${escapeHtml(t('tuningHint').split('%').join(String(r.a4)))}</div>` : '');
+  const fmt = r.kind === 'sng' ? (r.stereo ? `GoatTracker 2 Stereo (GTS!, 6 ${t('statVoices')})` : 'GoatTracker 2 (GTS5)') : `Pro Tracker 3.6${r.stats && r.stats.chips > 1 ? ' TurboSound' : ''}`;
+  $('#resMeta').innerHTML = tableHtml([[t('format'), fmt], [t('file'), r.name], [t('size'), `${r.bytes.length.toLocaleString()} Bytes`]])
+    + (r.a4 && Math.abs(r.a4 - 440) > 0.05 ? `<div class="tuning">${escapeHtml(t('tuningHint').split('%').join(r.a4.toFixed(1)))}</div>` : '');
 }
 
+function targetKind() {
+  const k = state.src?.info.kind;
+  if (!k) return null;
+  if (k === 'pt3' || k === 'mtc') return 'sng';
+  if (k === 'ay') return $('#optTarget').value;
+  return 'pt3';
+}
 function updateTarget() {
   const k = state.src?.info.kind;
-  $('#targetLbl').textContent = !k ? '–' : (k === 'pt3' ? t('toSng') : t('toPt3'));
-  $('#optPt3').hidden = k !== 'pt3';
-  $('#optSid').hidden = !(k === 'sng' || k === 'sid');
-  $('#chipRow').hidden = !(k === 'pt3' && state.src.info.chips > 1);
+  const tk = targetKind();
+  $('#targetLbl').textContent = !k ? '–' : (tk === 'sng' ? t('toSng') : t('toPt3'));
+  $('#optTarget').hidden = k !== 'ay';
+  $('#targetLbl').hidden = k === 'ay';
+  const toSng = tk === 'sng';
+  $('#optPt3').hidden = !toSng;
+  $('#optSid').hidden = !(k === 'sng' || k === 'sid' || (k === 'ay' && !state.src.info.embeddedPT3));
+  $('#slRow').hidden = k !== 'sid';
+  $('#durRow').hidden = k === 'sng';
+  const chips = state.src?.info.chips || 1;
+  $('#chipRow').hidden = !(toSng && chips > 1);
+  $('#voiceRow').hidden = !(toSng && chips > 1 && $('#optChip').value === 'all');
+  [...$('#optChip').options].forEach((o, i) => { o.hidden = i > 0 && i > chips; });
 }
 
 async function loadFile(name, bytes) {
@@ -165,11 +187,12 @@ async function loadFile(name, bytes) {
     $('#resMeta').innerHTML = `<span class="muted">${t('noResult')}</span>`; $('#resFmt').textContent = ''; $('#notes').hidden = true;
     showSrcMeta(); updateTarget();
     const subRow = $('#srcSubRow');
-    if ((info.kind === 'sid' || info.kind === 'sng') && info.subtunes > 1) {
+    if ((info.kind === 'sid' || info.kind === 'sng' || info.kind === 'ay') && info.subtunes > 1) {
       subRow.hidden = false;
-      $('#srcSub').innerHTML = Array.from({ length: info.subtunes }, (_, i) => `<option value="${i + 1}" ${info.kind === 'sid' && i + 1 === info.startSong ? 'selected' : ''}>${i + 1}</option>`).join('');
+      $('#srcSub').innerHTML = Array.from({ length: info.subtunes }, (_, i) => `<option value="${i + 1}" ${(info.kind !== 'sng') && i + 1 === info.startSong ? 'selected' : ''}>${i + 1}</option>`).join('');
     } else subRow.hidden = true;
-    if (info.kind === 'sid' && info.model) $('#optModel').value = '';
+    $('#optDur').value = '';
+    applyHvscLength();
     $('#btnConvert').disabled = false;
     await renderSource();
   } catch (e) {
@@ -184,8 +207,9 @@ async function renderSource() {
   const s = state.src;
   plSrc.setBusy(t('rendering'));
   const opts = { stereo: $('#optStereo').value };
-  if (s.kind === 'sng') { opts.sub = subValue() - 1; opts.model = $('#optModel').value || '6581'; }
-  if (s.kind === 'sid') { opts.song = subValue(); opts.model = $('#optModel').value || undefined; opts.seconds = +$('#optDur').value || 180; }
+  if (s.kind === 'sng') { opts.sub = subValue() - 1; opts.model = $('#optModel').value; }
+  if (s.kind === 'sid') { opts.song = subValue(); opts.model = $('#optModel').value; opts.seconds = +$('#optDur').value || 180; }
+  if (s.kind === 'ay') { opts.song = subValue() - 1; opts.seconds = +$('#optDur').value || undefined; }
   try {
     const r = await call({ cmd: 'render', kind: s.kind, bytes: s.bytes, opts }, prog);
     if (state.src === s) plSrc.setAudio(r);
@@ -196,7 +220,7 @@ async function renderSource() {
 async function renderResult() {
   const r = state.res; if (!r) return;
   plRes.setBusy(t('rendering'));
-  const opts = { stereo: $('#optStereo').value, model: $('#optModel').value || '6581', a4: r.a4 || 0 };
+  const opts = { stereo: $('#optStereo').value, model: $('#optModel').value, a4: r.a4 || 0 };
   try { const a = await call({ cmd: 'render', kind: r.kind, bytes: r.bytes, opts }, prog); if (state.res === r) plRes.setAudio(a); }
   catch (e) { status(e.message, 'err'); }
   plRes.setBusy(''); prog(0);
@@ -204,19 +228,17 @@ async function renderResult() {
 
 async function convert() {
   const s = state.src; if (!s) return;
-  $('#btnConvert').disabled = true; status(s.kind === 'pt3' && $('#optThorough').checked ? t('optimizing') : t('converting'));
-  const opts = {};
-  if (s.kind === 'pt3') {
-    opts.target = 'sng'; opts.chip = +$('#optChip').value || 0; opts.listen = $('#optListen').checked; opts.thorough = $('#optThorough').checked;
-    const rt = $('#optRetrig').value; opts.gateTimer = rt === 'auto' ? 'auto' : +rt;
-  } else {
-    opts.target = 'pt3';
+  $('#btnConvert').disabled = true; status(t('converting'));
+  const opts = { target: targetKind(), lang };
+  if (opts.target === 'sng') {
+    opts.chip = $('#optChip').value; opts.voiceMode = $('#optVoices').value; opts.tuning = $('#optTuning').value;
+    if ((s.info.chips || 1) === 1) { opts.chip = 'all'; opts.voiceMode = 'mono'; }
+  }
+  if (s.kind === 'sid' || s.kind === 'sng' || s.kind === 'ay') {
     opts.seconds = +$('#optDur').value || undefined;
-    if (s.kind === 'sid') opts.song = subValue(); else opts.sub = subValue() - 1;
-    opts.model = $('#optModel').value || undefined;
+    if (s.kind === 'sid') opts.song = subValue(); else if (s.kind === 'ay') opts.song = subValue() - 1; else opts.sub = subValue() - 1;
+    opts.model = $('#optModel').value;
     opts.voiceMap = $('#optMap').value.split(',').map(Number);
-    opts.volumeBoost = +$('#optBoost').value;
-    opts.filterApprox = $('#optFilter').checked;
   }
   try {
     const res = await call({ cmd: 'convert', kind: s.kind, bytes: s.bytes, opts }, prog);
@@ -227,7 +249,8 @@ async function convert() {
     status(t('done'), 'ok');
     $('#scoreBox').hidden = true;
     await renderResult();
-    if (s.kind === 'pt3' && res.kind === 'sng') measureScore(s, state.res, opts.chip || 0);
+    const mono = res.kind === 'sng' && !res.stereo && (opts.chip !== 'all' || (s.info.chips || 1) === 1);
+    if ((s.kind === 'pt3' || s.kind === 'mtc') && mono) measureScore(s, state.res, opts.chip === 'all' ? 0 : +opts.chip);
   } catch (e) { status(e.message, 'err'); }
   $('#btnConvert').disabled = false; prog(0);
 }
@@ -235,7 +258,7 @@ async function convert() {
 async function measureScore(s, r, chip) {
   $('#scoreBox').hidden = false; $('#scoreVal').textContent = '…'; $('#scoreCh').textContent = t('measuring');
   try {
-    const sc = await call({ cmd: 'score', bytes: s.bytes, opts: { sng: r.bytes, a4: r.a4, chip } });
+    const sc = await call({ cmd: 'score', bytes: s.bytes, opts: { sng: r.bytes, a4: r.a4, chip, srcKind: s.kind } });
     if (state.res !== r) return;
     $('#scoreVal').textContent = Math.round(sc.total);
     $('#scoreCh').textContent = `${t('perChannel')} A ${Math.round(sc.channels[0])} · B ${Math.round(sc.channels[1])} · C ${Math.round(sc.channels[2])}`;
@@ -247,8 +270,8 @@ function showNotes(res) {
   state.lastNotes = res;
   $('#warnList').innerHTML = w.length ? w.map(x => `<li>${escapeHtml(typeof x === 'string' ? x : (x[lang] || x.de))}</li>`).join('') : '<li class="muted">–</li>';
   const st = res.stats || {};
-  const names = { sounds: 'statSounds', listened: 'statListened', instruments: 'statInstr', patterns: 'statPat', wavetable: 'statWave', orderlist: 'statOrder', positions: 'statPos', patLen: 'statPatLen', toneTable: 'statTable', frames: 'statFrames', tolCents: 'statTol', volMode: 'statVolMode', detuneCents: 'statDetune', a4: 'statA4', optimized: 'statOptimized' };
-  const val = (k, v) => k === 'volMode' ? t(v === 'sustain' ? 'volSustain' : 'volVariants') : v;
+  const names = { voices: 'statVoices', sounds: 'statSounds', instruments: 'statInstr', samples: 'statSamples', ornaments: 'statOrn', patterns: 'statPat', positions: 'statPos', rows: 'statRows', speed: 'statSpeed', wavetable: 'statWave', speedtable: 'statSpeedTbl', toneTable: 'statTable', chips: 'chips', loopPos: 'statLoop', a4: 'statA4' };
+  const val = (k, v) => v;
   $('#statList').innerHTML = Object.entries(names).filter(([k]) => st[k] !== undefined).map(([k, n]) => `<span>${t(n)}<b>${escapeHtml(String(val(k, st[k])))}</b></span>`).join('');
   $('#notes').hidden = false;
 }
@@ -273,7 +296,7 @@ async function save() {
 async function openFile() {
   if (tauri && tauri.dialog && tauri.core) {
     try {
-      const path = await tauri.dialog.open({ multiple: false, filters: [{ name: 'PT3 / SNG / SID', extensions: ['pt3', 'sng', 'sid', 'PT3', 'SNG', 'SID'] }] });
+      const path = await tauri.dialog.open({ multiple: false, filters: [{ name: 'PT3 / MTC / SNG / SID / AY', extensions: ['pt3', 'mtc', 'sng', 'sid', 'ay', 'PT3', 'MTC', 'SNG', 'SID', 'AY'] }] });
       if (!path) return;
       const data = await tauri.core.invoke('read_file', { path });
       await loadFile(String(path).split(/[\\/]/).pop(), new Uint8Array(data));
@@ -304,10 +327,55 @@ $('#btnAB').onclick = () => {
   $('#btnAB').classList.toggle('on', to === plRes);
 };
 $('#srcSub').onchange = renderSource;
-$('#optStereo').onchange = () => { if (state.src?.kind === 'pt3') renderSource(); if (state.res?.kind === 'pt3') renderResult(); };
-$('#optModel').onchange = () => { if (state.src && state.src.kind !== 'pt3') renderSource(); if (state.res?.kind === 'sng') renderResult(); };
+$('#optStereo').onchange = () => { if (['pt3', 'mtc', 'ay'].includes(state.src?.kind)) renderSource(); if (state.res?.kind === 'pt3') renderResult(); };
+$('#optModel').onchange = () => { if (state.src && (state.src.kind === 'sng' || state.src.kind === 'sid')) renderSource(); if (state.res?.kind === 'sng') renderResult(); };
 $('#optVol').oninput = () => { if (master) master.gain.value = +$('#optVol').value; };
-$('#optBoost').oninput = () => { $('#boostVal').textContent = `${Math.round(+$('#optBoost').value * 100)}%`; };
+$('#optTarget').onchange = updateTarget;
+$('#optChip').onchange = updateTarget;
+$('#srcSub').addEventListener('change', applyHvscLength);
+$('#optModel').addEventListener('change', () => { try { localStorage.setItem('pt3sng.model', $('#optModel').value); } catch { /* */ } });
+try { const m = localStorage.getItem('pt3sng.model'); if (m) $('#optModel').value = m; } catch { /* */ }
+
+// ---------------- HVSC Songlengths.md5 ----------------
+let songlengths = null, slName = '';
+function updateSlState() { $('#slState').textContent = songlengths ? `${slName} · ${songlengths.size.toLocaleString()} ${t('slEntries')}` : t('slNone'); }
+function applyHvscLength() {
+  const i = state.src?.info;
+  $('#hvscLen').textContent = '';
+  if (!i || i.kind !== 'sid' || !songlengths) return;
+  const e = songlengths.get(i.md5);
+  if (!e) { $('#hvscLen').textContent = t('slMissing'); return; }
+  const secs = e[subValue() - 1] || e[0];
+  if (secs) { $('#optDur').value = Math.round(secs); $('#hvscLen').textContent = `HVSC ${fmtTime(secs)}`; }
+}
+function useSonglengths(text, name, path) {
+  songlengths = parseSonglengths(text); slName = name;
+  try { if (path) localStorage.setItem('pt3sng.songlengths', path); } catch { /* */ }
+  updateSlState(); applyHvscLength();
+}
+$('#btnSongl').onclick = async () => {
+  if (tauri && tauri.dialog && tauri.core) {
+    try {
+      const path = await tauri.dialog.open({ multiple: false, filters: [{ name: 'Songlengths.md5', extensions: ['md5', 'txt'] }] });
+      if (!path) return;
+      const data = await tauri.core.invoke('read_file', { path });
+      useSonglengths(new TextDecoder().decode(new Uint8Array(data)), String(path).split(/[\\/]/).pop(), String(path));
+    } catch (e) { status(String(e.message || e), 'err'); }
+    return;
+  }
+  $('#slInput').click();
+};
+$('#slInput').onchange = async (e) => { const f = e.target.files[0]; if (f) useSonglengths(await f.text(), f.name); e.target.value = ''; };
+(async () => {
+  try {
+    const path = localStorage.getItem('pt3sng.songlengths');
+    if (path && tauri && tauri.core) {
+      const data = await tauri.core.invoke('read_file', { path });
+      useSonglengths(new TextDecoder().decode(new Uint8Array(data)), path.split(/[\\/]/).pop());
+    }
+  } catch { /* file moved: ignore */ }
+  updateSlState();
+})();
 $('#btnLang').onclick = () => { lang = lang === 'de' ? 'en' : 'de'; try { localStorage.setItem('pt3sng.lang', lang); } catch { /* */ } applyLang(); };
 const modal = (html) => { $('#modalBody').innerHTML = html; $('#modal').hidden = false; };
 $('#btnInfo').onclick = () => modal(t('infoHtml'));

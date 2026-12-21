@@ -29,7 +29,8 @@ export function emptySong() {
 export function parseSNG(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const id = rstr(b, 0, 4);
-  if (!['GTS3', 'GTS4', 'GTS5'].includes(id)) throw new Error('Keine GoatTracker-2-SNG-Datei (GTS3–5)');
+  if (!['GTS3', 'GTS4', 'GTS5', 'GTS!'].includes(id)) throw new Error('Keine GoatTracker-2-SNG-Datei (GTS3–5, GTS!)');
+  const nch = id === 'GTS!' ? 6 : 3;
   let p = 4;
   const song = emptySong();
   song.name = rstr(b, p, 32); p += 32;
@@ -37,9 +38,10 @@ export function parseSNG(bytes) {
   song.copyright = rstr(b, p, 32); p += 32;
   const nsongs = b[p++];
   song.songs = [];
+  song.stereo = nch === 6;
   for (let d = 0; d < nsongs; d++) {
     const chans = [];
-    for (let c = 0; c < 3; c++) {
+    for (let c = 0; c < nch; c++) {
       const len = b[p++];
       chans.push(Array.from(b.subarray(p, p + len + 1)));
       p += len + 1;
@@ -78,13 +80,15 @@ export function parseSNG(bytes) {
 
 export function writeSNG(song) {
   const out = [];
-  out.push(0x47, 0x54, 0x53, 0x35); // GTS5
+  const nch = song.stereo ? 6 : 3;
+  if (song.stereo) out.push(0x47, 0x54, 0x53, 0x21); // GTS! (GoatTracker 2 Stereo)
+  else out.push(0x47, 0x54, 0x53, 0x35); // GTS5
   wstr(out, song.name || '', 32);
   wstr(out, song.author || '', 32);
   wstr(out, song.copyright || '', 32);
   out.push(song.songs.length);
   for (const chans of song.songs) {
-    for (let c = 0; c < 3; c++) {
+    for (let c = 0; c < nch; c++) {
       const ol = chans[c]; // includes FF and restart byte
       out.push(ol.length - 1);
       for (const v of ol) out.push(v & 0xFF);

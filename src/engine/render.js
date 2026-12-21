@@ -20,7 +20,13 @@ export function renderPT3(mod, { seconds, sampleRate = 44100, stereo = 'ABC', on
   const p = new PT3Player(mod);
   const ays = mod.chips.map(() => new AY(ZX_AY_CLOCK, sampleRate, stereo));
   if (mute) ays.forEach((a, ci) => { for (let k = 0; k < 3; k++) a.mute[k] = !!mute[ci * 3 + k]; });
-  for (let f = 0; f < startFrame; f++) p.step();
+  for (let f = 0; f < startFrame; f++) {
+    // keep the chip state (envelope shape!) while skipping
+    p.step().forEach((r, ci) => {
+      for (let i = 0; i < 13; i++) ays[ci].setReg(i, r[i]);
+      if (r[13] !== 0xFF) ays[ci].setReg(13, r[13]);
+    });
+  }
   let pos = 0, acc = 0;
   const tmpL = mod.chips.length > 1 ? new Float32Array(Math.ceil(spf) + 2) : null;
   const tmpR = tmpL ? new Float32Array(tmpL.length) : null;
@@ -36,8 +42,16 @@ export function renderPT3(mod, { seconds, sampleRate = 44100, stereo = 'ABC', on
     if (n <= 0) continue;
     ays[0].render(L, R, pos, n);
     if (ays.length > 1) {
-      ays[1].render(tmpL, tmpR, 0, n);
-      for (let i = 0; i < n; i++) { L[pos + i] = (L[pos + i] + tmpL[i]) * 0.7; R[pos + i] = (R[pos + i] + tmpR[i]) * 0.7; }
+      // TurboSound: chip 1 more left, chip 2 more right, chip 3 centre
+      const pan = [[0.8, 0.45], [0.45, 0.8], [0.6, 0.6]];
+      for (let i = 0; i < n; i++) { L[pos + i] *= pan[0][0]; R[pos + i] *= pan[0][1]; }
+      for (let c = 1; c < ays.length; c++) {
+        ays[c].render(tmpL, tmpR, 0, n);
+        const p = pan[Math.min(c, 2)];
+        for (let i = 0; i < n; i++) { L[pos + i] += tmpL[i] * p[0]; R[pos + i] += tmpR[i] * p[1]; }
+      }
+      const g = ays.length > 2 ? 0.62 : 0.78;
+      for (let i = 0; i < n; i++) { L[pos + i] *= g; R[pos + i] *= g; }
     }
     pos += n;
     if (onProgress && (f & 255) === 0) onProgress(f / frames);
@@ -64,7 +78,7 @@ export function sngSidFrames(song, sub = 0, { maxFrames = 50 * 600, stopAtLoop =
     sid.clock(PAL_FRAME);
     frames.push({ regs: regs.slice(), env: sid.envLevels() });
     if (pl.stopped) break;
-    if (stopAtLoop && pl.loops[0] > 0 && pl.loops[1] > 0 && pl.loops[2] > 0) break;
+    if (stopAtLoop && pl.loops.every(x => x > 0)) break;
   }
   return frames;
 }
@@ -82,30 +96,41 @@ export function writeSidFrame(sid, regs) {
 export function sngLengthFrames(song, sub = 0) {
   const pl = new GTPlayer(song, sub, { a4: song.a4 || 0 });
   let f = 0;
-  for (; f < 50 * 900; f++) {
+  for (; f < 50 * 1500; f++) {
     pl.frame();
     if (pl.stopped) break;
-    if (pl.loops[0] > 0 && pl.loops[1] > 0 && pl.loops[2] > 0) break;
+    if (pl.loops.every(x => x > 0)) break;
   }
   return f;
 }
 
-export function renderSNG(song, { sub = 0, seconds, sampleRate = 44100, model = '6581', onProgress, mute, a4 = 0, startFrame = 0 } = {}) {
+export function renderSNG(song, { sub = 0, seconds, sampleRate = 44100, model = '8580', onProgress, mute, a4 = 0, startFrame = 0 } = {}) {
   const frames = Math.round((seconds ?? (sngLengthFrames(song, sub) / 50 + 1)) * 50);
   const total = Math.ceil(frames * PAL_FRAME * sampleRate / PAL_CLOCK) + 16;
-  const out = new Float32Array(total);
-  const sid = new SID({ clock: PAL_CLOCK, sampleRate, model });
-  if (mute) for (let k = 0; k < 3; k++) sid.mute[k] = !!mute[k];
   const pl = new GTPlayer(song, sub, { a4: a4 || song.a4 || 0 });
-  for (let f = 0; f < startFrame; f++) { writeSidFrame(sid, pl.frame()); sid.clock(PAL_FRAME); }
-  sid.setOutput(out, 0);
+  const nsid = pl.nsid;
+  const outs = [], sids = [];
+  for (let i = 0; i < nsid; i++) {
+    const sid = new SID({ clock: PAL_CLOCK, sampleRate, model });
+    if (mute) for (let k = 0; k < 3; k++) sid.mute[k] = !!mute[i * 3 + k];
+    sids.push(sid); outs.push(new Float32Array(total));
+  }
+  const step = () => {
+    const regs = pl.frame();
+    sids.forEach((sid, i) => { writeSidFrame(sid, i ? regs.subarray(25 * i) : regs); });
+  };
+  for (let f = 0; f < startFrame; f++) { step(); sids.forEach(s => s.clock(PAL_FRAME)); }
+  sids.forEach((sid, i) => sid.setOutput(outs[i], 0));
   for (let f = 0; f < frames; f++) {
-    writeSidFrame(sid, pl.frame());
-    sid.clock(PAL_FRAME);
+    step();
+    sids.forEach(s => s.clock(PAL_FRAME));
     if (onProgress && (f & 255) === 0) onProgress(f / frames);
   }
-  const mono = out.subarray(0, sid.outPos);
-  return { L: mono, R: mono, sampleRate, frames };
+  const len = sids[0].outPos;
+  if (nsid === 1) { const mono = outs[0].subarray(0, len); return { L: mono, R: mono, sampleRate, frames }; }
+  const L = new Float32Array(len), R = new Float32Array(len);
+  for (let i = 0; i < len; i++) { const a = outs[0][i], b = outs[1][i]; L[i] = (a * 0.75 + b * 0.25) * 0.85; R[i] = (a * 0.25 + b * 0.75) * 0.85; }
+  return { L, R, sampleRate, frames };
 }
 
 // ---------- SID files ----------
@@ -144,8 +169,46 @@ export function sidFileFrames(info, { song, seconds = 180, model, onProgress } =
     accC += step;
     const c = Math.floor(accC); accC -= c;
     m.run(c);
-    frames.push(m.sidState(0));
+    const st = m.sids.map((_, i) => m.sidState(i));
+    if (st.length === 1) frames.push(st[0]);
+    else { const regs = new Uint8Array(25 * st.length); st.forEach((x, i) => regs.set(x.regs, 25 * i)); frames.push({ regs, env: st.flatMap(x => x.env) }); }
     if (onProgress && (f & 255) === 0) onProgress(f / n);
   }
-  return { frames, clock: m.clockRate };
+  return { frames, clock: m.clockRate, nsid: m.sids.length };
+}
+
+// GoatTracker song capture for SNG -> PT3: SID registers + envelopes per frame, row starts,
+// channel-0 pattern starts (row indices) and the loop row.
+export function sngCapture(song, sub = 0, { model = '8580', maxFrames = 50 * 1500, a4 = 0 } = {}) {
+  const pl = new GTPlayer(song, sub, { a4: a4 || song.a4 || 0 });
+  const nsid = pl.nsid;
+  const sids = Array.from({ length: nsid }, () => new SID({ clock: PAL_CLOCK, model }));
+  const frames = [], rowStarts = [], bounds = [0];
+  const posStart = new Map();
+  let loopRow = -1, stopAt = -1;
+  const c0 = pl.chn[0];
+  for (let f = 0; f < maxFrames; f++) {
+    if (stopAt >= 0 && f >= stopAt) break;
+    c0.switched = false; c0.looped = false;
+    const regs = pl.frame();
+    sids.forEach((sid, i) => { writeSidFrame(sid, i ? regs.subarray(25 * i) : regs); sid.clock(PAL_FRAME); });
+    const env = [];
+    sids.forEach(sid => env.push(...sid.envLevels()));
+    frames.push({ regs: regs.slice(), env });
+    if (pl.stopped) break;
+    if (c0.tick === 0 && stopAt < 0) {
+      const ri = rowStarts.length;
+      rowStarts.push(f);
+      if (c0.switched) {
+        if (c0.looped) {
+          loopRow = posStart.has(c0.loadedPos) ? posStart.get(c0.loadedPos) : 0;
+          stopAt = f + (ri > 0 ? rowStarts[ri] - rowStarts[ri - 1] : 6);
+          continue;
+        }
+        if (!posStart.has(c0.loadedPos)) posStart.set(c0.loadedPos, ri + 1);
+        bounds.push(ri + 1);
+      }
+    }
+  }
+  return { frames, rowStarts, bounds: bounds.filter(b => b < rowStarts.length), loopRow, loopFrame: loopRow >= 0 ? rowStarts[loopRow] : -1, nsid };
 }

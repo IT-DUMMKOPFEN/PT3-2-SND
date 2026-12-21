@@ -78,6 +78,36 @@ function makeHeader(b, base) {
   return h;
 }
 
+// MTC1 container (mtctool / ZX Next "3AY"): chunks ID(4) + size(4, big endian); TRCK chunks hold DATA = PT3
+export function parseMTC(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const id = (o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+  const sz = (o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+  if (id(0) !== 'MTC1') throw new Error('Keine MTC-Datei');
+  const out = { title: '', author: '', tracks: [] };
+  const walk = (start, end, inTrack) => {
+    let o = start;
+    while (o + 8 <= end) {
+      const cid = id(o), len = sz(o + 4), body = o + 8;
+      if (body + len > b.length) break;
+      const txt = () => { let t = ''; for (let i = 0; i < len; i++) { const c = b[body + i]; if (!c) break; t += String.fromCharCode(c); } return t.trim(); };
+      if (cid === 'NAME' && !inTrack) out.title = txt();
+      else if (cid === 'AUTH' && !inTrack) out.author = txt();
+      else if (cid === 'TRCK') walk(body, body + len, true);
+      else if (cid === 'DATA' && inTrack) out.tracks.push(b.slice(body, body + len));
+      o = body + len + (len & 1); // IFF: chunks are padded to even sizes
+    }
+  };
+  walk(8, Math.min(b.length, 8 + sz(4)), false);
+  // one PT3 per AY chip (a track can itself be a TurboSound module)
+  const mods = out.tracks.map(t => { try { return parsePT3(t); } catch { return null; } }).filter(Boolean);
+  if (!mods.length) throw new Error('MTC ohne PT3-Daten');
+  const mod = mods[0];
+  const chips = [];
+  for (const m of mods) for (const c of m.chips) chips.push({ ...c, version: c.version ?? m.version });
+  return { ...mod, title: out.title || mod.title, author: out.author || mod.author, chips, ts: chips.length > 1, mtc: true };
+}
+
 export function parsePT3(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (b.length < 202) throw new Error('Datei zu kurz für PT3');
@@ -139,7 +169,7 @@ export class PT3Player {
   }
 
   reset() {
-    this.regs = [new Uint8Array(14), new Uint8Array(14)];
+    this.regs = this.mod.chips.map(() => new Uint8Array(14));
     this.chip = this.mod.chips.map((c) => {
       const st = {
         d: c.data, h: c.h, ts: c.ts, version: c.version ?? this.version,
@@ -275,8 +305,10 @@ export class PT3Player {
         if (ev) ev.porta = { delay: chn.tonSlideDelay, step: chn.tonSlideStep, from: prNote, to: chn.slideToNote };
       } else if (counter === f3) {
         chn.smpPos = d[chn.addr++];
+        if (ev) ev.smpOfs = chn.smpPos;
       } else if (counter === f4) {
         chn.ornPos = d[chn.addr++];
+        if (ev) ev.ornOfs = chn.ornPos;
       } else if (counter === f5) {
         chn.onOffDelay = d[chn.addr++];
         chn.offOnDelay = d[chn.addr++];
@@ -288,6 +320,7 @@ export class PT3Player {
         st.curEnvDelay = st.envDelay;
         st.envSlideAdd = s16(d[chn.addr] | (d[chn.addr + 1] << 8));
         chn.addr += 2;
+        if (ev) ev.envSlide = { delay: st.envDelay, add: st.envSlideAdd };
       } else if (counter === f9) {
         const b = d[chn.addr++];
         st.delay = b;
@@ -318,6 +351,7 @@ export class PT3Player {
       if (j & 0x80) j = 0; else if (j > 95) j = 95;
       const w = st.noteTable[j];
       chn.ton = (ton + chn.curTonSlide + w) & 0xFFF;
+      if (this.probe) { chn.pj = j; chn.pTon = s16(ton); chn.pSlide = chn.curTonSlide; chn.pAmpRaw = 0; chn.pMix = b1; chn.pEnvAdd = 0; }
       if (chn.tonSlideCount > 0) {
         if (--chn.tonSlideCount === 0) {
           chn.curTonSlide += chn.tonSlideStep;
@@ -336,6 +370,7 @@ export class PT3Player {
       }
       amp += chn.curAmpSlide;
       if (amp < 0) amp = 0; else if (amp > 15) amp = 15;
+      if (this.probe) chn.pAmpRaw = amp;
       amp = (st.version <= 4 ? VOL_33 : VOL_35)[chn.volume][amp];
       if (!(b0 & 1) && chn.envEnabled) amp |= 0x10;
       chn.amplitude = amp;
@@ -410,7 +445,7 @@ export class PT3Player {
   step() {
     for (let c = 0; c < this.chipCount; c++) this.getRegisters(c);
     this.tick++;
-    return this.chipCount > 1 ? [this.regs[0], this.regs[1]] : [this.regs[0]];
+    return this.regs;
   }
 }
 

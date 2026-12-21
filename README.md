@@ -1,6 +1,6 @@
-# PT3-2-SND · PT3SNG
+# PT3-2-SND · PT3SNG 0.3.0
 
-**ZX Spectrum Pro Tracker 3 (PT3) → C64 GoatTracker 2 (SNG) – plus SNG/SID → PT3**
+**ZX Spectrum Pro Tracker 3 (PT3, auch TurboSound und MTC/3 AY) → C64 GoatTracker 2 (SNG, auch GoatTracker Stereo) – plus SNG / SID / AY → PT3**
 Tauri-App für macOS (Apple Silicon). Oberfläche Deutsch/Englisch.
 
 ![Icon](app-icon.png)
@@ -9,32 +9,35 @@ Tauri-App für macOS (Apple Silicon). Oberfläche Deutsch/Englisch.
 
 | Richtung | Verfahren |
 |---|---|
-| **PT3 → SNG** | Echte, editierbare GoatTracker-Struktur (Patterns, Orderlist mit Loop und Transponierung, Instrumente, Wave-/Pulse-/Speedtable). Konvertiert wird per **Analyse durch Synthese** (siehe unten). |
-| **SNG → PT3** | Der Song wird mit einer Portierung der GoatTracker-Playroutine abgespielt, die SID-Register werden mit 50 Hz abgetastet und frame-genau ins PT3 geschrieben (Tonhöhe exakt per Note + Glissando, Lautstärke über die AY-Pegelkurve). |
-| **SID → PT3** | Wie SNG → PT3; die SID-Datei (PSID/RSID) läuft in einer eingebauten C64-Umgebung (6502, CIA, VIC-Raster). |
+| **PT3 → SNG** | Echte, editierbare GoatTracker-Struktur: Patterns pro Position (Patternlänge wie im PT3), Orderlist mit Loop, Instrumente (Wavetable + ADSR), **echte Effekt-Befehle**. |
+| **TurboSound / MTC → SNG** | 2 bzw. 3 AY-Chips → **GoatTracker Stereo** (6 Stimmen, `GTS!`) oder gemischt auf 3 Stimmen. Einzelne Chips sind wählbar. |
+| **SNG → PT3** | Strukturiert: Zeilen exakt wie in GoatTracker, Patterngrenzen wie Kanal 1, Loop wie die Orderlist. Stereo-SNG → TurboSound-PT3. |
+| **SID → PT3** | Die SID läuft in einer C64-Umgebung (6502, CIA, VIC, 1–2 SIDs). Noten, Speed (auch wechselnde Speeds), Ornamente, Samples, Glissando und Lautstärke pro Zeile werden erkannt. Länge: Loop-Erkennung, eigene Angabe oder **HVSC `Songlengths.md5`**. |
+| **AY → PT3 / SNG** | `.ay`-Dateien (ZXAYEMUL) laufen in einer Z80-Umgebung (AY an FFFD/BFFD, Beeper an FE). Steckt ein PT3-Modul in der Datei, wird es direkt übernommen. Beeper-/Digi-Musik: nur Abspielen. |
 
-Dazu: Wiedergabe von PT3 (inkl. TurboSound), SNG und SID, Vorschau von Original und Ergebnis, **A/B-Vergleich** an derselben Stelle (Taste `B`) und eine **gemessene Ähnlichkeit (0–100)** nach jeder PT3→SNG-Konvertierung.
+Dazu: Wiedergabe aller Formate, Vorschau von Original und Ergebnis, **A/B-Vergleich** an derselben Stelle (Taste `B`), SID-Modell **8580/6581** umschaltbar, gemessene Ähnlichkeit (0–100) nach PT3 → SNG.
 
-## Wie PT3 → SNG funktioniert (v0.2)
+## PT3 → SNG (v0.3)
 
-1. **Trace**: Das PT3 wird mit dem Referenz-Player abgespielt; jede Note wird mit Start, Dauer, Sample, Ornament, Lautstärke und Hüllkurve erfasst.
-2. **Klanganalyse**: Für jeden Klang (Sample + Ornament + Hüllkurvenart) wird die echte AY-Ausgabe Frame für Frame nachgerechnet – Tonhöhe pro Frame relativ oder absolut (z. B. Drums mit Ornament −96), Wellenform, Pegel.
-3. **Buzzer**: AY-Hüllkurven-Buzzer (auch „Sync-Buzz" aus Ton + Hüllkurve) werden per Obertonvergleich auf die passende SID-Wellenform, Pulsbreite und Oktave abgebildet.
-4. **Probehören**: Für die wichtigsten Klänge werden mehrere SID-Varianten (Puls / Rauschen / abwechselnd, verschiedene Buzzer-Wellen) wirklich gerendert und mit dem AY-Original verglichen; die ähnlichste gewinnt (mit Kosten für Wavetable-Platz).
-5. **ADSR**: wird gegen die simulierte SID-Hüllkurve gefittet (in dB, gewichtet nach echter Notendauer).
-6. **Budget**: Instrumente (63) und Wavetable (255 Zeilen) werden nach Nutzung vergeben; Ornament-Varianten laufen über Befehl 8 (Wavetable-Zeiger), Lautstärken über Befehl 6 oder eigene Instrumente; Patterns werden dedupliziert, auch transponiert.
-7. **Stimmung**: ZX-Notentabellen sind selten auf 440 Hz gestimmt. Die App berechnet den Wert für GoatTrackers Option `-G` (z. B. `goattrk2 -G445.9`), der auch für den SID-Export gilt. Die Vorschau nutzt ihn bereits.
+1. **Trace**: Das PT3 wird mit dem PT3-Player (Logik nach Vortex Tracker II, alle Versionen 3.0–3.7+: Notentabellen, Lautstärketabellen 3.3/3.5, Glissando- und Portamento-Eigenheiten, TurboSound) abgespielt. Pro Frame werden die **inneren** Werte gelesen: Note+Ornament, Sample-Tonversatz, Slide, Amplitude *vor* und *nach* der Lautstärke, Mixer, Hüllkurve, Rauschen.
+2. **Effekte** werden aus dem echten Verlauf übersetzt: Glissando (PT3 1/2) und Hüllkurven-Slide (9/A) → GT `1`/`2`, Portamento (PT3 3) → GT `3`, Speed (B) → GT `F` (Speed 2 → Funktempo `E`), Note aus → Key-off. Ornamente, Sample-Offsets und On/Off landen in der Wavetable.
+3. **Lautstärke**: Der AY-Pegel wird **linear** auf das SID-Sustain abgebildet (das passte im Test am besten). Die Lautstärke jeder Note kommt per Befehl `6`, Lautstärke-Absenkungen mitten in der Note ebenfalls. Der Anschlag wird hinter einem Testbit-Frame versteckt, damit leise Noten nicht mit voller Lautstärke „anklicken“.
+4. **Instrumente**: pro Klang (Sample + Ornament + Hüllkurve) eine Wavetable (Wellenform, relative Noten, absolute Rauschhöhen, Gate an/aus) mit Loop-Erkennung, ADSR mit angepasster Haltezeit/Release. Leise Klänge: 1 Frame Hard-Restart + versteckter Anschlag; laute Klänge ohne Release: ohne Hard-Restart (nur 1 stiller Frame).
+5. **Grenzen**: 63 Instrumente, 255 Wavetable-Zeilen, 208 Patterns, 128 Zeilen/Pattern. Ähnliche Klänge werden nach Nutzung zusammengelegt, lange Verläufe selten genutzter Klänge gekürzt (steht in „Hinweise“).
+6. **Stimmung**: ZX-Notentabellen sind selten auf 440 Hz gestimmt. Die App wählt den Halbton-Versatz und berechnet den Wert für GoatTrackers Option `-G` (z. B. `goattrk2 -G445.9`, steht auch im Copyright-Feld der SNG). Alternativ: „440 Hz (ohne -G)“.
 
-### Lernen
-* **Global** (`tools/train.mjs`): Die Stellschrauben des Konverters wurden auf 49 PT3-Songs trainiert (Trainingshälfte entscheidet, Testhälfte kontrolliert). Ergebnis: `src/convert/learned-params.js`, Protokoll: `tools/training-report.json`.
-* **Pro Song** (Option „Gründlich"): ca. 30 Probe-Konvertierungen, gemessen an zwei Ausschnitten; die beste gewinnt.
+## SNG / SID / AY → PT3 (v0.3)
 
-Eigene Sammlung trainieren: `node tools/train.mjs /pfad/zu/pt3-ordner --passes 2 --seconds 30`
+* **Noten**: Gate-Flanken (SID) bzw. Pegel-Anstiege (AY) plus Legato-Sprünge; langsame Tonhöhenänderungen bleiben Teil der Note (Glissando).
+* **Raster**: bei SNG die echten Zeilen, sonst erkannte Speed (auch wechselnde Speeds wie 4/6).
+* **Pro Note**: Note in der passendsten PT3-Tontabelle, Ornament (Halbton-Sprünge pro Frame, mit Loop), Sample (Ton/Rauschen + Lautstärkeverlauf), Lautstärke der Note und pro Zeile, Glissando für Slides/Portamento, Rauschhöhe über die Pattern-Rauschspalte, Note-aus beim Verklingen.
+* **Grenzen**: 31 Samples, 15 Ornamente, 85 Patterns. Gleich beginnende Klänge teilen sich ein Sample.
 
-### Grenzen (Hardware)
-* SID-Lautstärke geht nur über das ADSR (16 Sustain-Stufen, linear): sehr leise AY-Passagen (unter etwa −24 dB) werden lauter als im Original.
-* AY „Ton + Rauschen gleichzeitig" gibt es auf dem SID nicht – wird je Klang durch Puls, Rauschen oder Wechsel angenähert.
-* GoatTracker-Limits: 63 Instrumente, 208 Patterns, 255 Tabellenzeilen. Sehr klangreiche Songs werden priorisiert vereinfacht (siehe „Hinweise" in der App).
+### Getestet
+
+* 49 PT3 + 3 MTC aus `pt3.zip`: alle konvertieren in beide Richtungen; die Länge stimmt (Ausnahmen mit Hinweis: Speed 1 und Speed > 127 gibt es in GoatTracker nicht).
+* Die Z80-Umgebung wurde gegen den Original-PT3-Player aus Vortex Tracker geprüft: identische AY-Register Frame für Frame.
+* `npm test`: eigenständige Tests (SNG/PT3-Schreiben und Lesen, Effekte, TurboSound, MTC, Z80, MD5, Songlängen, Loop-Erkennung).
 
 ## Bauen (macOS Apple Silicon)
 
@@ -44,21 +47,23 @@ Voraussetzungen: Xcode-Kommandozeilentools (`xcode-select --install`), [Rust](ht
 ./build-macos.sh
 ```
 
-Ergebnis: `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/PT3SNG_0.2.0_aarch64.dmg`
+Ergebnis: `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/PT3SNG_0.3.0_aarch64.dmg`
 Nicht signiert: beim ersten Start Rechtsklick → **Öffnen**.
 
-Alternativ baut der GitHub-Workflow `.github/workflows/build-macos.yml` die DMG (manuell starten oder Tag `v*` pushen).
+Der GitHub-Workflow `.github/workflows/build-macos.yml` baut die DMG automatisch (manuell starten oder Tag `v*` pushen) und hängt sie an das Release.
 
 Entwicklung: `npm install && npx tauri dev` · Tests: `npm test`
 
 ## Aufbau
 
 ```
-src/engine/   pt3.js (PT3-Player), ay.js, sid.js, cpu6502.js, c64sid.js, sng.js, gtplay.js (GT2-Playroutine), render.js
-src/convert/  pt3tosng.js (v2), timbre.js (Buzzer-Klangvergleich), soundlab.js (Probehören), optimize.js (Song-Optimierung),
-              learned-params.js, sid2ay.js, frames2pt3.js, sid2pt3.js
-src/eval/     compare.js (Ähnlichkeitsmessung: Lautstärke + Mel-Spektrum pro Kanal)
-tools/        train.mjs (Lernen auf einer PT3-Sammlung), training-report.json
+src/engine/   pt3.js (PT3/MTC-Player), ay.js, sid.js, cpu6502.js, c64sid.js, zxay.js (.ay + Z80), sng.js (GTS5/GTS!),
+              gtplay.js (GT2-Playroutine, 3 oder 6 Stimmen), render.js
+src/convert/  pt3ir.js (PT3-Trace → Zwischendarstellung), ir2sng.js (→ GoatTracker), sidenv.js (ADSR-Simulation),
+              sidvoices.js (SID/AY-Register → Stimmen, Loop-Erkennung, Songlengths), voices2pt3.js (→ PT3-Struktur),
+              pt3write.js (PT3-Writer, TurboSound), sid2pt3.js
+src/vendor/   z80 (Z80-Emulator, MIT)
+src/eval/     compare.js (Ähnlichkeitsmessung)
 src/          index.html, app.js, core.js, worker.js, i18n.js, styles.css
 src-tauri/    Rust-Hülle (Dialoge, Datei lesen/schreiben)
 ```
@@ -67,9 +72,9 @@ src-tauri/    Rust-Hülle (Dialoge, Datei lesen/schreiben)
 
 ## English
 
-PT3SNG converts ZX Spectrum Pro Tracker 3 modules into real, editable GoatTracker 2 songs using analysis by synthesis (per-frame re-computation of every note, harmonic matching of AY buzzers, listening tests that render AY and SID variants and keep the closest, ADSR fitting, budget allocation, automatic `-G` tuning). Global settings are learned on a PT3 corpus (`tools/train.mjs`); the optional “thorough” mode refines them per song. GoatTracker songs and SID files can be converted to PT3 frame-exactly. Build with `./build-macos.sh`.
+PT3SNG converts ZX Spectrum Pro Tracker 3 modules (also TurboSound and MTC with 3 AY chips) into real, editable GoatTracker 2 songs (mono or GoatTracker Stereo): the PT3 is traced with the player's internal values per frame, effects become GoatTracker commands (glissando/envelope slide → 1/2, portamento → 3, speed → F/E), volume maps linearly to the SID sustain per note, instruments become wavetables with ADSR. SNG, SID and AY files are converted to structured PT3 (notes on rows, detected speed, ornaments, samples, glissando, per-row volume, TurboSound for 2 SIDs / stereo SNG), with loop detection or HVSC Songlengths.md5 for the length. Build with `./build-macos.sh`.
 
 ## Lizenz / License
 
-GPL-2.0 – siehe `LICENSE`. Enthält eine Portierung der GoatTracker-2-Playroutine (`gplay.c`, © Lasse Öörni, GPL). Die PT3-Wiedergabe folgt dem Vortex-Tracker-II-/AY_Emul-Player von Sergey Bulba.
+GPL-2.0 – siehe `LICENSE`. Enthält eine Portierung der GoatTracker-2-Playroutine (`gplay.c`, © Lasse Öörni, GPL). Die PT3-Wiedergabe folgt dem Vortex-Tracker-II-/AY_Emul-Player von Sergey Bulba. Z80-Emulator: `z80-emulator`/`z80-base` von Lawrence Kesteloot (MIT, `src/vendor/z80`).
 © IT-DUMMKOPFEN
