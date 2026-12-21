@@ -1,0 +1,18 @@
+{
+  "name": "pt3sng",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "ZX Spectrum PT3 <-> C64 GoatTracker SNG converter (plus SID -> PT3)",
+  "license": "GPL-2.0",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build --target aarch64-apple-darwin",
+    "icons": "tauri icon app-icon.png",
+    "test": "node test/run-tests.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}

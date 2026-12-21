@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PT3SNG</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img src="assets/logo.svg" alt="" class="logo">
+    <div><h1>PT3SNG</h1><div class="sub" data-i18n="subtitle"></div></div>
+  </div>
+  <div class="hdr-actions">
+    <button id="btnHelp" class="ghost" data-i18n="help"></button>
+    <button id="btnInfo" class="ghost" data-i18n="info"></button>
+    <button id="btnLang" class="ghost" data-i18n="lang"></button>
+  </div>
+</header>
+
+<main>
+  <section id="drop" class="drop">
+    <button id="btnOpen" class="primary" data-i18n="open"></button>
+    <span data-i18n="dropHint"></span>
+    <input id="fileInput" type="file" accept=".pt3,.sng,.sid" hidden>
+  </section>
+
+  <section class="grid">
+    <!-- ORIGINAL -->
+    <div class="card" id="cardSrc">
+      <div class="card-h"><span class="tag tag-a">A</span><h2 data-i18n="source"></h2><span class="fmt" id="srcFmt"></span></div>
+      <div class="meta" id="srcMeta"><span class="muted" data-i18n="noFile"></span></div>
+      <div class="row" id="srcSubRow" hidden>
+        <label data-i18n="subtune"></label><select id="srcSub"></select>
+      </div>
+      <div class="player" id="plSrc">
+        <canvas class="wave"></canvas>
+        <div class="ctrls">
+          <button class="play" disabled>▶</button><button class="stop" disabled>■</button>
+          <span class="time">0:00 / 0:00</span><span class="busy"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- CONVERT -->
+    <div class="card mid">
+      <div class="card-h"><h2 data-i18n="options"></h2></div>
+      <div class="row"><label data-i18n="target"></label><span id="targetLbl" class="pill">–</span></div>
+      <div id="optPt3" hidden>
+        <div class="row" id="chipRow" hidden><label data-i18n="chipSel"></label>
+          <select id="optChip"><option value="0" data-i18n="chip1"></option><option value="1" data-i18n="chip2"></option></select></div>
+        <div class="row"><label data-i18n="retrigger"></label>
+          <select id="optRetrig"><option value="auto" data-i18n="retrigSoft"></option><option value="1" data-i18n="retrigHr1"></option><option value="2" data-i18n="retrigHr2"></option></select></div>
+        <div class="row"><label data-i18n="listen"></label><input id="optListen" type="checkbox" checked title=""></div>
+        <div class="row"><label data-i18n="thorough"></label><input id="optThorough" type="checkbox" title=""></div>
+      </div>
+      <div id="optSid" hidden>
+        <div class="row"><label data-i18n="duration"></label><input id="optDur" type="number" min="5" max="600" step="5" placeholder="auto"></div>
+        <div class="row"><label data-i18n="sidModel"></label><select id="optModel"><option value="">auto</option><option>6581</option><option>8580</option></select></div>
+        <div class="row"><label data-i18n="voices"></label>
+          <select id="optMap"><option value="0,1,2">1 2 3 → A B C</option><option value="0,2,1">1 3 2 → A B C</option><option value="1,0,2">2 1 3 → A B C</option><option value="1,2,0">2 3 1 → A B C</option><option value="2,0,1">3 1 2 → A B C</option><option value="2,1,0">3 2 1 → A B C</option></select></div>
+        <div class="row"><label data-i18n="boost"></label><input id="optBoost" type="range" min="0.5" max="2" step="0.05" value="1"><span id="boostVal">100%</span></div>
+        <div class="row"><label data-i18n="filter"></label><input id="optFilter" type="checkbox" checked></div>
+      </div>
+      <div class="row"><label data-i18n="stereo"></label>
+        <select id="optStereo"><option value="ABC" data-i18n="abc"></option><option value="ACB" data-i18n="acb"></option><option value="mono" data-i18n="mono"></option></select></div>
+      <div class="row"><label data-i18n="vol"></label><input id="optVol" type="range" min="0" max="1.5" step="0.05" value="1"></div>
+      <div class="actions">
+        <button id="btnConvert" class="primary big" disabled data-i18n="convert"></button>
+        <button id="btnAB" class="ab" disabled title="" data-i18n="ab"></button>
+      </div>
+      <div id="status" class="status"></div>
+      <div class="progress"><div id="prog"></div></div>
+    </div>
+
+    <!-- RESULT -->
+    <div class="card" id="cardRes">
+      <div class="card-h"><span class="tag tag-b">B</span><h2 data-i18n="result"></h2><span class="fmt" id="resFmt"></span></div>
+      <div class="meta" id="resMeta"><span class="muted" data-i18n="noResult"></span></div>
+      <div class="score" id="scoreBox" hidden><div class="score-val" id="scoreVal">–</div><div class="score-txt"><b data-i18n="similarity"></b><span id="scoreCh"></span></div></div>
+      <div class="player" id="plRes">
+        <canvas class="wave"></canvas>
+        <div class="ctrls">
+          <button class="play" disabled>▶</button><button class="stop" disabled>■</button>
+          <span class="time">0:00 / 0:00</span><span class="busy"></span>
+        </div>
+      </div>
+      <div class="actions"><button id="btnSave" class="primary" disabled data-i18n="save"></button></div>
+    </div>
+  </section>
+
+  <section class="card notes" id="notes" hidden>
+    <h3 data-i18n="warnings"></h3><ul id="warnList"></ul>
+    <h3 data-i18n="stats"></h3><div id="statList" class="stats"></div>
+  </section>
+</main>
+
+<div id="modal" class="modal" hidden><div class="modal-box"><div id="modalBody"></div><button id="modalClose" class="primary" data-i18n="close"></button></div></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
