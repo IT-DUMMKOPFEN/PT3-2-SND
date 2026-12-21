@@ -1,7 +1,7 @@
 # PT3-2-SND · PT3SNG 0.3.0
 
 **ZX Spectrum Pro Tracker 3 (PT3, auch TurboSound und MTC/3 AY) → C64 GoatTracker 2 (SNG, auch GoatTracker Stereo) – plus SNG / SID / AY → PT3**
-Tauri-App für macOS (Apple Silicon). Oberfläche Deutsch/Englisch.
+Tauri-App für macOS (Apple Silicon), Windows 11 (x64) und Linux (x64: .deb, AppImage, .rpm). Oberfläche Deutsch/Englisch.
 
 ![Icon](app-icon.png)
 
@@ -50,7 +50,10 @@ Voraussetzungen: Xcode-Kommandozeilentools (`xcode-select --install`), [Rust](ht
 Ergebnis: `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/PT3SNG_0.3.0_aarch64.dmg`
 Nicht signiert: beim ersten Start Rechtsklick → **Öffnen**.
 
-Der GitHub-Workflow `.github/workflows/build-macos.yml` baut die DMG automatisch (manuell starten oder Tag `v*` pushen) und hängt sie an das Release.
+Der GitHub-Workflow `.github/workflows/build.yml` baut macOS (DMG), Windows 11 (Setup-EXE und MSI) und Linux (.deb, AppImage, .rpm) – manuell starten oder Tag `v*` pushen; bei einem Tag landen alle Pakete im Release.
+
+**Windows:** `PT3SNG_0.3.0_x64-setup.exe` (Installation ohne Admin-Rechte) oder `.msi`. Nicht signiert: SmartScreen → „Weitere Informationen“ → „Trotzdem ausführen“. WebView2 ist in Windows 11 enthalten.
+**Linux:** `.deb` für Debian/Ubuntu/Linux Mint (`sudo apt install ./PT3SNG_0.3.0_amd64.deb`), AppImage zum direkten Start (`chmod +x`), `.rpm` für Fedora/openSUSE.
 
 Entwicklung: `npm install && npx tauri dev` · Tests: `npm test`
 

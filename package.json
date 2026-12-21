@@ -8,7 +8,8 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build --target aarch64-apple-darwin",
+    "build": "tauri build",
+    "build:mac": "tauri build --target aarch64-apple-darwin --bundles app,dmg",
     "icons": "tauri icon app-icon.png",
     "test": "node test/run-tests.mjs"
   },

@@ -10,7 +10,7 @@ if ! command -v npm >/dev/null; then
 fi
 rustup target add aarch64-apple-darwin >/dev/null 2>&1 || true
 npm install --no-audit --no-fund
-npx tauri build --target aarch64-apple-darwin
+npx tauri build --target aarch64-apple-darwin --bundles app,dmg
 echo
 echo "Fertig:"
 ls -1 src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg 2>/dev/null || true
