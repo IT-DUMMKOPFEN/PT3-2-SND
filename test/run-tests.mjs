@@ -1,13 +1,15 @@
 // Self-contained tests (no third-party music files needed). Run: npm test
-import fs from 'fs';
 import { emptySong, writeSNG, parseSNG, GT } from '../src/engine/sng.js';
-import { parsePT3, pt3GetTime } from '../src/engine/pt3.js';
-import { parseSIDFile } from '../src/engine/c64sid.js';
-import { renderSNG, renderPT3, renderSIDFile, pt3Frames, sidFileFrames } from '../src/engine/render.js';
-import { sngToPt3, sidToPt3 } from '../src/convert/sid2pt3.js';
-import { pt3ToSng } from '../src/convert/pt3tosng.js';
-import { encodePT3 } from '../src/convert/frames2pt3.js';
-import { ayRegsToFrames } from '../src/convert/sid2ay.js';
+import { parsePT3, pt3GetTime, parseMTC, PT3Player } from '../src/engine/pt3.js';
+import { renderSNG, renderPT3, sngCapture } from '../src/engine/render.js';
+import { pt3ToIR, findLoop } from '../src/convert/pt3ir.js';
+import { irToSng } from '../src/convert/ir2sng.js';
+import { sngToPt3 } from '../src/convert/sid2pt3.js';
+import { writePT3 } from '../src/convert/pt3write.js';
+import { parseSonglengths, detectLoop } from '../src/convert/sidvoices.js';
+import { AYMachine } from '../src/engine/zxay.js';
+import { md5 } from '../src/util/md5.js';
+import { handle } from '../src/core.js';
 
 let fails = 0;
 const ok = (cond, msg) => { console.log(`${cond ? '✔' : '✘'} ${msg}`); if (!cond) fails++; };
@@ -34,83 +36,82 @@ function makeSong() {
   return s;
 }
 const song = makeSong();
-const sngBytes = writeSNG(song);
-const song2 = parseSNG(sngBytes);
+const song2 = parseSNG(writeSNG(song));
 ok(song2.patterns.length === 2 && song2.instr.length === 3 && song2.name === 'Test', 'SNG write/read round trip');
-const sAudio = renderSNG(song2, { seconds: 5 });
-ok(rms(sAudio.L) > 0.01, `SNG playback produces audio (rms ${rms(sAudio.L).toFixed(3)})`);
+ok(rms(renderSNG(song2, { seconds: 5 }).L) > 0.01, 'SNG playback produces audio');
+const cap = sngCapture(song2, 0, {});
+ok(cap.rowStarts.length === 32 && cap.loopRow === 0, `GoatTracker capture: ${cap.rowStarts.length} rows, loop row ${cap.loopRow}`);
 
-// ---- 2. SNG -> PT3 ----
-const r1 = sngToPt3(song2, { seconds: 8 });
-ok(r1.bytes && r1.bytes.length > 300, `SNG -> PT3 (${r1.bytes.length} bytes, ${r1.patterns} patterns)`);
+// ---- 2. SNG -> PT3 (structured) ----
+const r1 = sngToPt3(song2, {});
 const pt3 = parsePT3(r1.bytes);
 const T = pt3GetTime(pt3);
-ok(Math.abs(T.frames - 400) <= 64, `PT3 length ${T.frames} frames (expected ~400)`);
-const pAudio = renderPT3(pt3, { seconds: 5 });
-ok(rms(pAudio.L) > 0.01, `PT3 playback produces audio (rms ${rms(pAudio.L).toFixed(3)})`);
+ok(r1.stats.rows === 32 && r1.stats.speed === 6, `SNG -> PT3: ${r1.stats.rows} rows, speed ${r1.stats.speed}, ${r1.stats.samples} samples, ${r1.stats.ornaments} ornaments`);
+ok(Math.abs(T.frames - 192) <= 6, `PT3 length ${T.frames} frames (expected 192)`);
+ok(r1.stats.ornaments >= 1, 'arpeggio became an ornament');
+ok(rms(renderPT3(pt3, { seconds: 3 }).L) > 0.01, 'PT3 playback produces audio');
 
 // ---- 3. PT3 -> SNG ----
-const r2 = pt3ToSng(pt3);
+const ir = pt3ToIR(pt3);
+const r2 = irToSng(ir, {});
 const sng3 = parseSNG(writeSNG(r2.song));
 ok(sng3.patterns.length > 0 && sng3.instr.filter(Boolean).length > 0, `PT3 -> SNG (${r2.stats.instruments} instruments, ${r2.stats.patterns} patterns)`);
-ok(rms(renderSNG(sng3, { seconds: 5 }).L) > 0.01, 'converted SNG plays');
+ok(rms(renderSNG(sng3, { seconds: 3, a4: r2.song.a4 }).L) > 0.01, 'converted SNG plays');
 
-// ---- 4. encoder exactness on synthetic AY frames ----
-const frames = [];
-let per = 400;
-for (let i = 0; i < 1500; i++) {
-  per = Math.max(30, Math.min(3000, per + Math.round(Math.sin(i / 7) * 6)));
-  const jump = (i % 40) === 0 ? 1.5 : 1;
-  frames.push({ noise: 5, ch: [
-    { period: Math.round(per * jump), vol: 8 + (i % 8), tone: true, noise: false },
-    { period: 200 + (i % 12) * 30, vol: i % 50 < 30 ? 12 : 0, tone: true, noise: false },
-    { period: 100, vol: i % 25 < 4 ? 15 - (i % 25) : 0, tone: false, noise: true },
-  ] });
-}
-const enc = encodePT3(frames, { title: 'synthetic' });
-const got = ayRegsToFrames(pt3Frames(parsePT3(enc.bytes), frames.length).map(x => x[0]));
-let n = 0, volOk = 0, pitchOk = 0, pitchN = 0;
-for (let i = 0; i < frames.length; i++) for (let k = 0; k < 3; k++) {
-  const a = frames[i].ch[k], b = got[i].ch[k];
-  if (!a.vol) continue; n++;
-  if (a.vol === b.vol) volOk++;
-  if (a.tone) { pitchN++; if (Math.abs(1200 * Math.log2(a.period / b.period)) <= 25) pitchOk++; }
-}
-ok(volOk === n, `encoder: volume exact in ${volOk}/${n} frames`);
-ok(pitchOk / pitchN > 0.97, `encoder: pitch within 25 cents in ${(pitchOk / pitchN * 100).toFixed(1)}% of frames`);
+// ---- 4. PT3 writer: volume, glissando, speed, TurboSound ----
+const rowsA = [];
+for (let r = 0; r < 16; r++) rowsA.push([r === 0 ? { note: 48, smp: 1, orn: 0, vol: 15, speed: 4 } : r === 4 ? { vol: 5 } : r === 8 ? { gliss: { delay: 1, step: -3 } } : {}, r === 0 ? { note: 36, smp: 1, vol: 3 } : {}, {}]);
+const track = { title: 'W', author: 'T', toneTable: 2, speed: 4, samples: [null, { loop: 0, frames: [{ amp: 15, tone: true, noise: false, ton: 0 }] }], ornaments: [{ loop: 0, offsets: [0] }],
+  chips: [{ patterns: [{ len: 16, rows: rowsA }], positions: [0], loop: 0 }] };
+const pw = parsePT3(writePT3(track));
+const pl = new PT3Player(pw);
+const fr = []; for (let i = 0; i < 64; i++) fr.push(pl.step()[0].slice());
+ok(fr[0][8] === 15 && fr[0][9] === 3, `volume column: A=${fr[0][8]} B=${fr[0][9]}`);
+ok(fr[17][8] === 5, `volume change on row 4: ${fr[17][8]}`);
+const per = (f) => fr[f][0] | (fr[f][1] << 8);
+ok(per(40) < per(33), `glissando lowers the period: ${per(33)} -> ${per(40)}`);
+ok(pt3GetTime(pw).frames === 64, `speed command: ${pt3GetTime(pw).frames} frames`);
+const ts = parsePT3(writePT3({ ...track, chips: [track.chips[0], track.chips[0]] }));
+ok(ts.chips.length === 2, 'TurboSound (02TS) written and read');
+ok(irToSng(pt3ToIR(ts), { voiceMode: 'stereo' }).song.stereo === true, 'TurboSound -> GoatTracker Stereo (6 voices)');
+ok(irToSng(pt3ToIR(ts), { voiceMode: 'mono' }).song.stereo === false, 'TurboSound -> 3 voices (mixdown)');
+const st = parseSNG(writeSNG(irToSng(pt3ToIR(ts), { voiceMode: 'stereo' }).song));
+ok(st.stereo && st.songs[0].length === 6, 'GTS! stereo song round trip');
 
-// ---- 5. 6502 + C64 + PSID: hand-assembled mini tune ----
-function makePsid() {
-  // init ($1000): set volume, AD/SR, pulse, gate on with pulse wave; play ($1020): freq hi += 1
-  const code = new Uint8Array(0x40);
-  code.set([0xA9, 0x0F, 0x8D, 0x18, 0xD4, 0xA9, 0x09, 0x8D, 0x05, 0xD4, 0xA9, 0xF0, 0x8D, 0x06, 0xD4,
-    0xA9, 0x08, 0x8D, 0x03, 0xD4, 0xA9, 0x41, 0x8D, 0x04, 0xD4, 0x60], 0);
-  code.set([0xEE, 0x01, 0xD4 - 0x00, 0x60], 0x20); // INC $D401 (SID regs are write only -> use RAM copy below)
-  // use RAM counter: INC $20 ; LDA $20 ; STA $D401 ; RTS
-  code.set([0xE6, 0x20, 0xA5, 0x20, 0x8D, 0x01, 0xD4, 0x60], 0x20);
-  const h = new Uint8Array(0x7C);
-  h.set([0x50, 0x53, 0x49, 0x44, 0x00, 0x02, 0x00, 0x7C, 0x10, 0x00, 0x10, 0x00, 0x10, 0x20, 0x00, 0x01, 0x00, 0x01], 0);
-  'Test tune'.split('').forEach((c, i) => { h[0x16 + i] = c.charCodeAt(0); });
-  const out = new Uint8Array(h.length + code.length); out.set(h); out.set(code, h.length);
-  return out;
-}
-const info = parseSIDFile(makePsid());
-ok(info.init === 0x1000 && info.play === 0x1020 && info.name === 'Test tune', 'PSID header parsed');
-const sf = sidFileFrames(info, { seconds: 1 });
-const f10 = sf.frames[10];
-ok(f10.regs[4] === 0x41 && f10.regs[1] > 0 && f10.env[0] > 100, `C64/6502: init + play executed (freq hi ${f10.regs[1]}, env ${f10.env[0]})`);
-ok(rms(renderSIDFile(info, { seconds: 2 }).L) > 0.01, 'SID playback produces audio');
-const r3 = sidToPt3(info, { seconds: 3 });
-ok(r3.bytes && parsePT3(r3.bytes).chips.length === 1, `SID -> PT3 (${r3.bytes.length} bytes)`);
+// ---- 5. MTC container ----
+const pt3b = writePT3(track);
+const chunk = (id, body) => { const b = new Uint8Array(8 + body.length + (body.length & 1)); b.set([...id].map(c => c.charCodeAt(0))); new DataView(b.buffer).setUint32(4, body.length); b.set(body, 8); return b; };
+const cat = (...a) => { const o = new Uint8Array(a.reduce((s, x) => s + x.length, 0)); let p = 0; for (const x of a) { o.set(x, p); p += x.length; } return o; };
+const name = chunk('NAME', new TextEncoder().encode('Three'));
+const trk = chunk('TRCK', chunk('DATA', pt3b));
+const body = cat(name, trk, trk, trk);
+const mtc = parseMTC(chunk('MTC1', body));
+ok(mtc.chips.length === 3 && mtc.title === 'Three', `MTC with ${mtc.chips.length} AY chips`);
 
-// ---- 6. optional: real files placed in test/ ----
-for (const f of fs.existsSync('test') ? fs.readdirSync('test') : []) {
-  const p = `test/${f}`;
-  try {
-    if (/\.pt3$/i.test(f)) { const m = parsePT3(fs.readFileSync(p)); const r = pt3ToSng(m); ok(writeSNG(r.song).length > 100, `${f}: PT3 -> SNG (${r.stats.instruments} instr.)`); }
-    if (/\.sng$/i.test(f)) { const r = sngToPt3(parseSNG(fs.readFileSync(p)), { seconds: 30 }); ok(r.bytes.length > 100, `${f}: SNG -> PT3 (${r.bytes.length} bytes)`); }
-  } catch (e) { ok(false, `${f}: ${e.message}`); }
-}
+// ---- 6. Z80 / AY machine: tiny program writing AY registers ----
+const prog = [0x01, 0xFD, 0xFF, 0x3E, 0x08, 0xED, 0x79, 0x01, 0xFD, 0xBF, 0x3E, 0x0C, 0xED, 0x79, 0xC9]; // LD BC,FFFD; LD A,8; OUT (C),A; LD BC,BFFD; LD A,12; OUT (C),A; RET
+const ayFile = { first: 0, songs: [{ name: 't', length: 0, hiReg: 0, loReg: 0, points: { stack: 0xF000, init: 0x8000, inter: 0x8000 }, blocks: [{ addr: 0x8000, data: new Uint8Array(prog) }] }] };
+const m = new AYMachine(ayFile, 0);
+m.frame(); const f2 = m.frame();
+ok(f2.regs[8] === 12, `Z80 OUT to AY register 8: ${f2.regs[8]}`);
 
-console.log(fails ? `\n${fails} test(s) failed` : '\nall tests passed');
-process.exit(fails ? 1 : 0);
+// ---- 7. helpers ----
+ok(md5(new TextEncoder().encode('The quick brown fox jumps over the lazy dog')) === '9e107d9d372bb6826bd81d3542a419d6', 'MD5');
+const sl = parseSonglengths('; /MUSICIANS/X/x.sid\n0123456789abcdef0123456789abcdef=2:03 0:45.500\n');
+ok(sl.get('0123456789abcdef0123456789abcdef')[1] === 45.5, 'Songlengths.md5 parser');
+ok(findLoop([1, 2, 3, 2, 3, 2, 3]).period === 2, 'loop detection (sequence)');
+const vv = [[...Array(300)].map((_, i) => ({ on: true, noise: false, pitch: 60 + ((i / 25) | 0) % 4, level: 0.8, onset: i % 25 === 0 }))];
+const lp = detectLoop(vv, { minLen: 50 });
+ok(lp && lp.length === 100, `loop detection (voices): ${lp && lp.length}`);
+
+// ---- 8. core handler ----
+const call = (msg) => new Promise((res, rej) => handle({ id: 1, ...msg }, (x) => { if (x.progress !== undefined) return; x.ok ? res(x.result) : rej(new Error(x.error)); }));
+const info = await call({ cmd: 'info', name: 'a.pt3', bytes: r1.bytes });
+ok(info.kind === 'pt3', 'core: info');
+const conv = await call({ cmd: 'convert', kind: 'pt3', bytes: r1.bytes, opts: { target: 'sng' } });
+ok(conv.kind === 'sng' && conv.bytes.length > 100, 'core: PT3 -> SNG');
+const back = await call({ cmd: 'convert', kind: 'sng', bytes: conv.bytes, opts: {} });
+ok(back.kind === 'pt3', 'core: SNG -> PT3');
+
+if (fails) { console.log(`\n${fails} test(s) failed`); process.exit(1); }
+console.log('\nall tests passed');

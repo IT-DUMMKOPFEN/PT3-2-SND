@@ -45,8 +45,11 @@ export class GTPlayer {
     const orders = song.songs[subtune] || song.songs[0];
     this.order = orders.map(o => { const a = new Uint8Array(258); a.set(o.slice(0, 256)); return a; });
     this.songlen = orders.map(o => { const i = o.indexOf(GT.LOOPSONG); return i < 0 ? o.length : i; });
-    this.sidreg = new Uint8Array(25);
-    this.chn = [0, 1, 2].map(() => ({
+    this.nch = orders.length >= 6 ? 6 : 3;
+    this.nsid = this.nch / 3;
+    this.sidreg = new Uint8Array(25 * this.nsid);
+    this.rb = Array.from({ length: this.nch }, (_, c) => ((c / 3) | 0) * 25 + (c % 3) * 7);
+    this.chn = Array.from({ length: this.nch }, () => ({
       trans: 0, instr: 1, note: 0, lastnote: 0, newnote: 0, pattptr: 0, pattnum: 0, songptr: 0, repeat: 0,
       freq: 0, gate: 0, wave: 0, pulse: 0, ptr: [0, 0], pulsetime: 0, wavetime: 0, vibtime: 0, vibdelay: 0,
       command: 0, cmddata: 0, newcommand: 0, newcmddata: 0, tick: 0, tempo: 5, mute: 0, advance: 1, gatetimer: 0,
@@ -54,7 +57,7 @@ export class GTPlayer {
     this.filterctrl = 0; this.filtertype = 0; this.filtercutoff = 0; this.filtertime = 0; this.filterptr = 0;
     this.funktable = [8, 5];
     this.masterfader = 0x0F;
-    this.loops = [0, 0, 0];
+    this.loops = new Array(this.nch).fill(0);
     this.stopped = false;
     this.frames = 0;
     this.start();
@@ -65,8 +68,8 @@ export class GTPlayer {
   start() {
     const c0 = this.chn;
     this.filterctrl = 0; this.filterptr = 0;
-    if (!this.songlen[0] || !this.songlen[1] || !this.songlen[2]) { this.stopped = true; return; }
-    for (let c = 0; c < 3; c++) {
+    for (let c = 0; c < this.nch; c++) if (!this.songlen[c]) { this.stopped = true; return; }
+    for (let c = 0; c < this.nch; c++) {
       const cp = c0[c];
       cp.songptr = 0; cp.command = 0; cp.cmddata = 0; cp.newcommand = 0; cp.newcmddata = 0; cp.advance = 1;
       cp.wave = 0; cp.ptr[WTBL] = 0; cp.newnote = 0; cp.repeat = 0; cp.tick = 6 - 1;
@@ -87,6 +90,7 @@ export class GTPlayer {
       const ord = this.order[c];
       if (ord[cp.songptr] === GT.LOOPSONG) {
         this.loops[c]++;
+        cp.looped = true;
         cp.songptr = ord[cp.songptr + 1];
         if (cp.songptr >= this.songlen[c]) { this.stopsong(); cp.songptr = 0; return; }
       }
@@ -99,6 +103,7 @@ export class GTPlayer {
         cp.songptr++;
       }
       cp.pattnum = ord[cp.songptr];
+      cp.loadedPos = cp.songptr; cp.switched = true;
       if (cp.repeat) cp.repeat--; else cp.songptr++;
       if (cp.pattnum >= GT.MAX_PATT) { this.stopsong(); cp.pattnum = 0; }
       if (cp.pattptr >= this.pattlen[cp.pattnum] * 4) cp.pattptr = 0;
@@ -137,7 +142,7 @@ export class GTPlayer {
     const lt = this.lt, rt = this.rt, sidreg = this.sidreg;
     this.frames++;
     if (this.stopped) {
-      for (let c = 0; c < 3; c++) sidreg[4 + 7 * c] &= 0xFE;
+      for (let c = 0; c < this.nch; c++) sidreg[this.rb[c] + 4] &= 0xFE;
       return sidreg;
     }
     // filter table
@@ -165,9 +170,11 @@ export class GTPlayer {
     }
     sidreg[0x15] = 0; sidreg[0x16] = this.filtercutoff; sidreg[0x17] = this.filterctrl;
     sidreg[0x18] = this.filtertype | this.masterfader;
+    if (this.nsid > 1) sidreg[25 + 0x18] = this.masterfader;
 
-    for (let c = 0; c < 3; c++) {
+    for (let c = 0; c < this.nch; c++) {
       const cp = this.chn[c];
+      const rb = this.rb[c];
       let iptr = this.instr[cp.instr];
       let stage = 'WAVE';
       cp.tick = (cp.tick - 1) & 0xFF;
@@ -195,16 +202,16 @@ export class GTPlayer {
             cp.ptr[WTBL] = iptr.ptr[WTBL];
             if (iptr.ptr[PTBL]) { cp.ptr[PTBL] = iptr.ptr[PTBL]; cp.pulsetime = 0; }
             if (iptr.ptr[FTBL]) { this.filterptr = iptr.ptr[FTBL]; this.filtertime = 0; }
-            sidreg[5 + 7 * c] = iptr.ad;
-            sidreg[6 + 7 * c] = iptr.sr;
+            sidreg[rb + 5] = iptr.ad;
+            sidreg[rb + 6] = iptr.sr;
           }
         }
         switch (cp.newcommand) {
           case CMD_DONOTHING: cp.command = 0; cp.cmddata = iptr.ptr[STBL]; break;
           case CMD_PORTAUP: case CMD_PORTADOWN: cp.vibtime = 0; cp.command = cp.newcommand; cp.cmddata = cp.newcmddata; break;
           case CMD_TONEPORTA: case CMD_VIBRATO: cp.command = cp.newcommand; cp.cmddata = cp.newcmddata; break;
-          case CMD_SETAD: sidreg[5 + 7 * c] = cp.newcmddata; break;
-          case CMD_SETSR: sidreg[6 + 7 * c] = cp.newcmddata; break;
+          case CMD_SETAD: sidreg[rb + 5] = cp.newcmddata; break;
+          case CMD_SETSR: sidreg[rb + 6] = cp.newcmddata; break;
           case CMD_SETWAVE: cp.wave = cp.newcmddata; break;
           case CMD_SETWAVEPTR: cp.ptr[WTBL] = cp.newcmddata; cp.wavetime = 0; break;
           case CMD_SETPULSEPTR: cp.ptr[PTBL] = cp.newcmddata; cp.pulsetime = 0; break;
@@ -214,13 +221,13 @@ export class GTPlayer {
           case CMD_SETMASTERVOL: if (cp.newcmddata < 0x10) this.masterfader = cp.newcmddata; break;
           case CMD_FUNKTEMPO:
             if (cp.newcmddata) { this.funktable[0] = (lt[STBL][cp.newcmddata - 1] - 1) & 0xFF; this.funktable[1] = (rt[STBL][cp.newcmddata - 1] - 1) & 0xFF; }
-            this.chn[0].tempo = 0; this.chn[1].tempo = 0; this.chn[2].tempo = 0;
+            for (const q of this.chn) q.tempo = 0;
             break;
           case CMD_SETTEMPO: {
             let nt = cp.newcmddata & 0x7f;
             if (nt >= 3) nt--;
             if (cp.newcmddata >= 0x80) cp.tempo = nt;
-            else { this.chn[0].tempo = nt; this.chn[1].tempo = nt; this.chn[2].tempo = nt; }
+            else { for (const q of this.chn) q.tempo = nt; }
             break;
           }
         }
@@ -245,8 +252,8 @@ export class GTPlayer {
               case CMD_PORTADOWN: this.doPorta(cp, param, false); break;
               case CMD_TONEPORTA: this.doTonePorta(cp, param); break;
               case CMD_VIBRATO: this.doVibrato(cp, param); break;
-              case CMD_SETAD: sidreg[5 + 7 * c] = param; break;
-              case CMD_SETSR: sidreg[6 + 7 * c] = param; break;
+              case CMD_SETAD: sidreg[rb + 5] = param; break;
+              case CMD_SETSR: sidreg[rb + 6] = param; break;
               case CMD_SETWAVE: cp.wave = param; break;
               case CMD_SETPULSEPTR: cp.ptr[PTBL] = param; cp.pulsetime = 0; break;
               case CMD_SETFILTERPTR: this.filterptr = param; this.filtertime = 0; break;
@@ -334,8 +341,8 @@ export class GTPlayer {
             if (!(gi.gatetimer & 0x40)) {
               cp.gate = 0xfe;
               if (!(gi.gatetimer & 0x80)) {
-                sidreg[5 + 7 * c] = this.adparam >> 8;
-                sidreg[6 + 7 * c] = this.adparam & 0xff;
+                sidreg[rb + 5] = this.adparam >> 8;
+                sidreg[rb + 6] = this.adparam & 0xff;
               }
             }
           }
@@ -347,12 +354,12 @@ export class GTPlayer {
   }
 
   writeChn(c, cp) {
-    const s = this.sidreg;
-    if (cp.mute) { s[4 + 7 * c] = cp.wave = 0x08; return; }
-    s[7 * c] = cp.freq & 0xff;
-    s[1 + 7 * c] = cp.freq >> 8;
-    s[2 + 7 * c] = cp.pulse & 0xfe;
-    s[3 + 7 * c] = cp.pulse >> 8;
-    s[4 + 7 * c] = cp.wave & cp.gate;
+    const s = this.sidreg, b = this.rb[c];
+    if (cp.mute) { s[b + 4] = cp.wave = 0x08; return; }
+    s[b] = cp.freq & 0xff;
+    s[b + 1] = cp.freq >> 8;
+    s[b + 2] = cp.pulse & 0xfe;
+    s[b + 3] = cp.pulse >> 8;
+    s[b + 4] = cp.wave & cp.gate;
   }
 }

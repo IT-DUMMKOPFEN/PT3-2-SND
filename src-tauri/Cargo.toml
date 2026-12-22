@@ -1,6 +1,6 @@
 [package]
 name = "pt3sng"
-version = "0.2.0"
+version = "0.3.0"
 description = "ZX Spectrum PT3 <-> C64 GoatTracker SNG converter"
 authors = ["IT-DUMMKOPFEN"]
 license = "GPL-2.0"

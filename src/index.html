@@ -24,7 +24,8 @@
   <section id="drop" class="drop">
     <button id="btnOpen" class="primary" data-i18n="open"></button>
     <span data-i18n="dropHint"></span>
-    <input id="fileInput" type="file" accept=".pt3,.sng,.sid" hidden>
+    <input id="fileInput" type="file" accept=".pt3,.mtc,.sng,.sid,.ay" hidden>
+    <input id="slInput" type="file" accept=".md5,.txt" hidden>
   </section>
 
   <section class="grid">
@@ -46,24 +47,24 @@
 
     <!-- CONVERT -->
     <div class="card mid">
-      <div class="card-h"><h2 data-i18n="options"></h2></div>
-      <div class="row"><label data-i18n="target"></label><span id="targetLbl" class="pill">–</span></div>
+      <div class="card-h"><h2 data-i18n="options"></h2><span class="ver">v0.3.0</span></div>
+      <div class="row"><label data-i18n="target"></label><span id="targetLbl" class="pill">–</span>
+        <select id="optTarget" hidden><option value="pt3">PT3</option><option value="sng">SNG</option></select></div>
       <div id="optPt3" hidden>
+        <div class="row" id="voiceRow" hidden><label data-i18n="outVoices"></label>
+          <select id="optVoices"><option value="stereo" data-i18n="outStereo"></option><option value="mono" data-i18n="outMono"></option></select></div>
         <div class="row" id="chipRow" hidden><label data-i18n="chipSel"></label>
-          <select id="optChip"><option value="0" data-i18n="chip1"></option><option value="1" data-i18n="chip2"></option></select></div>
-        <div class="row"><label data-i18n="retrigger"></label>
-          <select id="optRetrig"><option value="auto" data-i18n="retrigSoft"></option><option value="1" data-i18n="retrigHr1"></option><option value="2" data-i18n="retrigHr2"></option></select></div>
-        <div class="row"><label data-i18n="listen"></label><input id="optListen" type="checkbox" checked title=""></div>
-        <div class="row"><label data-i18n="thorough"></label><input id="optThorough" type="checkbox" title=""></div>
+          <select id="optChip"><option value="all" data-i18n="chipAll"></option><option value="0" data-i18n="chip1"></option><option value="1" data-i18n="chip2"></option><option value="2" data-i18n="chip3"></option></select></div>
+        <div class="row"><label data-i18n="tuning"></label>
+          <select id="optTuning"><option value="zx" data-i18n="tuneZx"></option><option value="440" data-i18n="tune440"></option></select></div>
       </div>
       <div id="optSid" hidden>
-        <div class="row"><label data-i18n="duration"></label><input id="optDur" type="number" min="5" max="600" step="5" placeholder="auto"></div>
-        <div class="row"><label data-i18n="sidModel"></label><select id="optModel"><option value="">auto</option><option>6581</option><option>8580</option></select></div>
+        <div class="row" id="durRow"><label data-i18n="duration"></label><input id="optDur" type="number" min="5" max="900" step="1" placeholder="auto"><span id="hvscLen" class="muted"></span></div>
+        <div class="row" id="slRow"><label data-i18n="songlengths"></label><button id="btnSongl" class="ghost small" data-i18n="slLoad"></button><span id="slState" class="muted"></span></div>
         <div class="row"><label data-i18n="voices"></label>
           <select id="optMap"><option value="0,1,2">1 2 3 → A B C</option><option value="0,2,1">1 3 2 → A B C</option><option value="1,0,2">2 1 3 → A B C</option><option value="1,2,0">2 3 1 → A B C</option><option value="2,0,1">3 1 2 → A B C</option><option value="2,1,0">3 2 1 → A B C</option></select></div>
-        <div class="row"><label data-i18n="boost"></label><input id="optBoost" type="range" min="0.5" max="2" step="0.05" value="1"><span id="boostVal">100%</span></div>
-        <div class="row"><label data-i18n="filter"></label><input id="optFilter" type="checkbox" checked></div>
       </div>
+      <div class="row"><label data-i18n="sidModel"></label><select id="optModel"><option value="8580">8580</option><option value="6581">6581</option></select></div>
       <div class="row"><label data-i18n="stereo"></label>
         <select id="optStereo"><option value="ABC" data-i18n="abc"></option><option value="ACB" data-i18n="acb"></option><option value="mono" data-i18n="mono"></option></select></div>
       <div class="row"><label data-i18n="vol"></label><input id="optVol" type="range" min="0" max="1.5" step="0.05" value="1"></div>
